@@ -227,9 +227,9 @@ select {
   opacity: .9;
 }
 
-/* Top 100 */
+/* List position */
 
-.top100-rank-callout {
+.list-rank-callout {
   display: inline-flex;
   align-items: center;
 
@@ -245,7 +245,7 @@ select {
   color: var(--frame-text);
 }
 
-.top100-number {
+.list-number {
   margin-right: 12px;
 
   font-size: 27px;
@@ -254,7 +254,7 @@ select {
   line-height: 1;
 }
 
-.top100-rank-text {
+.list-rank-text {
   font-size: 15px;
   font-weight: 900;
 
@@ -380,6 +380,13 @@ select {
   align-items: center;
   justify-items: center;
 
+  overflow: hidden;
+}
+
+.grid-title {
+  text-align: center;
+  overflow-wrap: anywhere;
+  max-height: 100%;
   overflow: hidden;
 }
 

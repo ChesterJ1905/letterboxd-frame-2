@@ -1,8 +1,14 @@
+import { getPosterForMovie } from "../tmdb.mjs";
+
+async function fetchWithTimeout(url, options) {
+  return fetch(url, { ...options, signal: AbortSignal.timeout(4500) });
+}
+
 import fs from "node:fs";
 import path from "node:path";
 
 const USERNAME =
-  "Henry_Johnston";
+  "thegoodolddais";
 
 const RSS_URL =
   `https://letterboxd.com/${USERNAME}/rss/`;
@@ -58,7 +64,7 @@ function decodeHTML(
       '"'
     )
     .replace(
-      /&#39;/g,
+      /&#0*39;/g,
       "'"
     )
     .replace(
@@ -212,6 +218,7 @@ function parseRSSItem(itemXML) {
   }
 
   return {
+    guid: getTag(itemXML, "guid") || null,
     title: stripHTML(title),
     year: Number(year) || year || null,
     watchedDate: watchedDate || null,
@@ -242,15 +249,15 @@ function parseRSS(xml) {
     );
 }
 
-async function getRSSMovies() {
+export async function getRSSMovies(strict = false) {
   try {
     const response =
-      await fetch(
+      await fetchWithTimeout(
         RSS_URL,
         {
           headers: {
             "User-Agent":
-              "Mozilla/5.0 HenryMovieFrame/1.10",
+              "Mozilla/5.0 MovieFrame/1.10",
 
             Accept:
               "application/rss+xml, application/xml, text/xml, */*"
@@ -261,15 +268,17 @@ async function getRSSMovies() {
         }
       );
 
-    if (!response.ok) {
-      return [];
+    if (!response.ok && !strict) return [];
+    if (!response.ok) throw Error("RSS HTTP " + response.status);
+    const xml = await response.text();
+    const movies = parseRSS(xml);
+    if (strict && (!xml.includes("</rss>") || !movies.length)) {
+      throw Error("Missing or invalid Letterboxd feed");
     }
-
-    return parseRSS(
-      await response.text()
-    );
+    return movies;
 
   } catch (error) {
+    if (strict) throw error;
     console.error(
       "RSS fetch failed:",
       error
@@ -277,6 +286,20 @@ async function getRSSMovies() {
 
     return [];
   }
+}
+
+// RSS is newest first. Apply older events first so the latest rating wins.
+export function combineHistory(archive, feed) {
+  const events = new Map();
+  for (const item of [...archive, ...feed]) {
+    const id = item.guid || item.link ||
+      normalizeKey(item.title, item.year) + "|" + item.watchedDate;
+    events.set(id, item);
+  }
+  return [...events.values()].sort((a, b) =>
+    (Date.parse(a.pubDate || a.watchedDate) || 0) -
+    (Date.parse(b.pubDate || b.watchedDate) || 0)
+  );
 }
 
 function exportMovieToFrontend(
@@ -301,6 +324,7 @@ function exportMovieToFrontend(
       ) ||
       null,
 
+    reviewDate: movie.reviewDate,
     watchedDate:
       movie.lastWatchedDate ||
       null,
@@ -370,13 +394,13 @@ function mergeFullHistory(
             rssMovie.rating ??
             existing.rating,
 
+          reviewDate: rssMovie.reviewDate || existing.reviewDate,
           review:
             rssMovie.review ||
             existing.review,
 
           watchedDate:
-            rssMovie.watchedDate ||
-            existing.watchedDate,
+            [rssMovie.watchedDate, existing.watchedDate].filter(Boolean).sort().pop() || null,
 
           poster:
             rssMovie.poster ||
@@ -446,60 +470,17 @@ function mergeDiary(
       })
     );
 
-  const seen =
-    new Set(
-      entries.map(
-        item =>
-          `${normalizeKey(
-            item.title,
-            item.year
-          )}||${
-            item.watchedDate ||
-            ""
-          }`
-      )
-    );
-
-  for (
-    const item
-    of rssMovies
-  ) {
-    if (
-      !item.watchedDate
-    ) {
-      continue;
-    }
-
-    const key =
-      `${normalizeKey(
-        item.title,
-        item.year
-      )}||${
-        item.watchedDate
-      }`;
-
-    if (
-      !seen.has(key)
-    ) {
-      seen.add(key);
-
-      entries.push({
-        title:
-          item.title,
-
-        year:
-          item.year,
-
-        watchedDate:
-          item.watchedDate,
-
-        rating:
-          item.rating,
-
-        review:
-          item.review
-      });
-    }
+  // The export predates these events. combineHistory already deduplicates
+  // by Letterboxd event ID, including distinct watches on the same day.
+  for (const item of rssMovies) {
+    if (!item.watchedDate) continue;
+    entries.push({
+      title: item.title,
+      year: item.year,
+      watchedDate: item.watchedDate,
+      rating: item.rating,
+      review: item.review
+    });
   }
 
   return entries.map(
@@ -741,20 +722,18 @@ function calculateFacts(
   };
 }
 
-function buildSnapshotTop100(
-  snapshot,
+function buildSnapshotList(
+  list,
   movieMap
 ) {
   if (
-    !snapshot
-      .top100
+    !list
       ?.items
   ) {
     return [];
   }
 
-  return snapshot
-    .top100
+  return list
     .items
     .map(
       (
@@ -814,14 +793,14 @@ function getAttr(
   const match =
     block.match(
       new RegExp(
-        `${name}=["']([^"']+)["']`,
+        `${name}=(["'])(.*?)\\1`,
         "i"
       )
     );
 
   return match
     ? decodeHTML(
-        match[1]
+        match[2]
       ).trim()
     : "";
 }
@@ -952,71 +931,96 @@ function parsePublicListHTML(
   return results;
 }
 
-async function getLiveTop100(
-  snapshot,
-  movieMap
-) {
-  const fallback =
-    buildSnapshotTop100(
-      snapshot,
-      movieMap
-    );
-
-  const listURL =
-    snapshot
-      .top100
-      ?.url;
-
-  if (!listURL) {
-    return fallback;
+// The list's film IDs are independent of the member's viewing history.
+function readListPage(html, saved, movieMap, items) {
+  const blocks = html.match(/<li\b[^>]*data-object-id=["']filmListEntry:[^>]*>[\s\S]*?<\/li>/gi) || [];
+  for (const block of blocks) {
+    const id = JSON.parse(getAttr(block, "data-postered-identifier")).lid;
+    if (!/^[a-zA-Z0-9]+$/.test(id || "")) throw Error("Invalid film ID");
+    const link = "https://boxd.it/" + id;
+    const original = saved.get(link);
+    const name = getAttr(block, "data-item-name");
+    const parts = name.match(/^(.+) \((\d{4})\)$/);
+    const title = parts ? parts[1] : original?.title || name;
+    const year = parts ? Number(parts[2]) : original?.year || null;
+    if (!title) throw Error("Missing list title");
+    const known = original || movieMap.get(normalizeKey(title, year));
+    const movie = known?.link?.startsWith("https://boxd.it/") && known.link !== link
+      ? null : known;
+    items.push({
+      title, year, link, position: items.length + 1,
+      poster: movie?.poster || "",
+      rating: movie?.rating ?? null,
+      review: movie?.review || null,
+      watchedDate: movie?.watchedDate || null
+    });
   }
+  return blocks.length;
+}
 
+async function getLiveList(list, movieMap) {
+  const fallback = buildSnapshotList(list, movieMap);
+  const saved = new Map([...movieMap.values(), ...fallback].map(movie => [movie.link, movie]));
+  const items = [];
+  let url = list.url;
+  let total;
+  const visited = new Set();
   try {
-    const response =
-      await fetch(
-        listURL,
-        {
-          redirect:
-            "follow",
-
-          headers: {
-            "User-Agent":
-              "Mozilla/5.0 HenryMovieFrame/1.10",
-
-            Accept:
-              "text/html,application/xhtml+xml"
-          },
-
-          cache:
-            "no-store"
-        }
-      );
-
-    if (!response.ok) {
-      return fallback;
+    while (url) {
+      if (visited.has(url)) throw Error("Repeated list page");
+      visited.add(url);
+      const response = await fetchWithTimeout(url, {
+        headers: { "User-Agent": "Mozilla/5.0 MovieFrame/1.10", Accept: "text/html" },
+        cache: "no-store"
+      });
+      if (!response.ok) throw Error("HTTP " + response.status);
+      const html = await response.text();
+      if (total === undefined) {
+        const count = html.match(/A list of ([\d,]+) films? compiled on Letterboxd/i);
+        if (count) total = Number(count[1].replace(/,/g, ""));
+      }
+      const added = readListPage(html, saved, movieMap, items);
+      if (!added && total !== 0) throw Error("Missing list entries");
+      const next = html.match(/<a\b[^>]*(?:rel=["']next["']|class=["'][^"']*\bnext\b[^"']*["'])[^>]*>/i);
+      url = null;
+      if (next && items.length !== total) {
+        const page = new URL(getAttr(next[0], "href"), response.url);
+        if (page.origin !== "https://letterboxd.com" ||
+            !page.pathname.startsWith(new URL(PROFILE_URL).pathname + "list/") ||
+            !/\/page\/\d+\/$/.test(page.pathname)) throw Error("Invalid list page");
+        url = page.href;
+      }
     }
-
-    const live =
-      parsePublicListHTML(
-        await response.text(),
-        movieMap
-      );
-
-    return live.length >= 20
-      ? live.slice(
-          0,
-          100
-        )
-      : fallback;
-
+    if (total !== undefined && items.length !== total) throw Error("Incomplete list");
+    return { name: list.name, items, live: true };
   } catch (error) {
-    console.error(
-      "Top 100 refresh failed:",
-      error
-    );
-
-    return fallback;
+    console.warn("List refresh failed", list.name, error.message);
+    return { name: list.name, items: fallback, live: false };
   }
+}
+
+const posterCache = new Map();
+
+async function enrichLists(lists) {
+  if (!process.env.TMDB_API_KEY || !lists.some(list => list.live)) return;
+  const missing = lists.flatMap(list => list.items).filter(item => !item.poster);
+  const queue = [...new Map(missing.map(item => [item.link, item])).values()];
+  if (!queue.length) return;
+  const signal = AbortSignal.timeout(3000);
+  async function worker() {
+    while (queue.length && !signal.aborted) {
+      const item = queue.shift();
+      if (posterCache.has(item.link)) continue;
+      try {
+        const match = await getPosterForMovie(item, signal);
+        if (match) posterCache.set(item.link, match.poster);
+      } catch {
+        // A temporary TMDB error should never discard a valid list edit.
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 4 }, worker));
+  for (const item of missing) item.poster = posterCache.get(item.link) || "";
 }
 
 function buildYearLists(
@@ -1196,12 +1200,12 @@ async function getLiveFavorites(
 
   try {
     const response =
-      await fetch(
+      await fetchWithTimeout(
         PROFILE_URL,
         {
           headers: {
             "User-Agent":
-              "Mozilla/5.0 HenryMovieFrame/1.10"
+              "Mozilla/5.0 MovieFrame/1.10"
           },
 
           cache:
@@ -1255,8 +1259,12 @@ export default async function handler(
     const snapshot =
       loadExportData();
 
-    const rssMovies =
-      await getRSSMovies();
+    const archive = JSON.parse(fs.readFileSync(
+      path.join(process.cwd(), "data", "activity.json"), "utf8"
+    ));
+    const rssMovies = combineHistory(archive, await getRSSMovies()).filter(item =>
+      !item.pubDate || Date.parse(item.pubDate) > Date.parse(snapshot.exportedAt)
+    );
 
     const baseMovies =
       snapshot.movies.map(
@@ -1288,6 +1296,16 @@ export default async function handler(
         rssMovies,
         movieMap
       );
+
+    const counts = new Map();
+    for (const entry of combinedDiary) {
+      const key = normalizeKey(entry.title, entry.year);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    for (const movie of movies) {
+      movie.watchCount = counts.get(normalizeKey(movie.title, movie.year)) || movie.watchCount;
+      if (movie.watchCount > 1) movie.rewatched = true;
+    }
 
     const topRated =
       [
@@ -1373,21 +1391,12 @@ export default async function handler(
             targetDate
         );
 
-    const [
-      top100,
-      favorites
-    ] =
-      await Promise.all([
-        getLiveTop100(
-          snapshot,
-          movieMap
-        ),
+    const [lists, favorites] = await Promise.all([
+      Promise.all(Object.values(snapshot.lists).map(list => getLiveList(list, movieMap))),
+      getLiveFavorites(snapshot, movieMap)
+    ]);
 
-        getLiveFavorites(
-          snapshot,
-          movieMap
-        )
-      ]);
+    await enrichLists(lists);
 
     const yearLists =
       buildYearLists(
@@ -1414,7 +1423,7 @@ export default async function handler(
         snapshot
           .profile
           ?.givenName ||
-        "Henry",
+        "thegoodolddais",
 
       exportedAt:
         snapshot.exportedAt,
@@ -1430,7 +1439,7 @@ export default async function handler(
 
       favorites,
 
-      top100,
+      lists,
 
       yearLists,
 

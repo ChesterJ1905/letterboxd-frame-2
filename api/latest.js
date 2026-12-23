@@ -1,5 +1,5 @@
 const USERNAME =
-  "Henry_johnston";
+  "thegoodolddais";
 
 const RSS_URL =
   `https://letterboxd.com/${USERNAME}/rss/`;

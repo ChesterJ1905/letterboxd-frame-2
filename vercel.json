@@ -1,0 +1,7 @@
+{
+  "buildCommand": "npm run build",
+  "outputDirectory": ".",
+  "functions": {
+    "api/data.js": { "includeFiles": "data/*.json" }
+  }
+}

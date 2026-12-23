@@ -8,7 +8,10 @@ const DEFAULT_SETTINGS = {
     recent: true,
     favorites: false,
     yearRecap: true,
-    top100: true,
+    "Fucking Theatre Kids": true,
+    "Movies with Surprise Scissoring": true,
+    "No Guts November": true,
+    "Nun Movies": true,
     worst: true
   },
   backgroundColor1: "#0b1117",
@@ -26,7 +29,7 @@ let slideTimer = null;
 let iconTimer = null;
 let retryTimer = null;
 let lastUpdatedAt = null;
-let top100SequenceIndex = 0;
+let listSequenceIndex = 0;
 let loadingData = false;
 
 const $ = id => document.getElementById(id);
@@ -87,12 +90,12 @@ function saveSettings() {
 function saveCachedData() {
   try {
     localStorage.setItem(
-      "movieFrameCachedData",
+      "thegoodolddaisFrameCachedData",
       JSON.stringify(data)
     );
 
     localStorage.setItem(
-      "movieFrameCachedDate",
+      "thegoodolddaisFrameCachedDate",
       lastUpdatedAt.toISOString()
     );
   } catch (error) {
@@ -103,7 +106,7 @@ function saveCachedData() {
 function loadCachedData() {
   try {
     const cached = localStorage.getItem(
-      "movieFrameCachedData"
+      "thegoodolddaisFrameCachedData"
     );
 
     if (!cached) return false;
@@ -117,7 +120,7 @@ function loadCachedData() {
     data = parsed;
 
     const savedDate = localStorage.getItem(
-      "movieFrameCachedDate"
+      "thegoodolddaisFrameCachedDate"
     );
 
     if (savedDate) {
@@ -134,6 +137,24 @@ function loadCachedData() {
   }
 }
 
+function preserveListCache(incoming, previous) {
+  if (!previous || !previous.lists) return;
+  incoming.lists = incoming.lists.map(function (list) {
+    const cached = previous.lists.find(function (old) {
+      return old.name === list.name;
+    });
+    if (!cached) return list;
+    if (!list.live && cached.live) return cached;
+    const posters = new Map(cached.items.map(function (item) {
+      return [item.link, item.poster];
+    }));
+    list.items.forEach(function (item) {
+      if (!item.poster) item.poster = posters.get(item.link) || "";
+    });
+    return list;
+  });
+}
+
 async function loadData() {
   if (loadingData) return;
 
@@ -148,7 +169,7 @@ async function loadData() {
   }, 15000);
 
   if (!data) {
-    renderEmpty("Loading Henry's movies...");
+    renderEmpty("Loading movies...");
   }
 
   try {
@@ -169,6 +190,7 @@ async function loadData() {
 
     const firstLoad = !data;
 
+    preserveListCache(incoming, data);
     data = incoming;
     lastUpdatedAt = new Date();
 
@@ -261,8 +283,7 @@ function getRecentReviews() {
   return getRealMovies()
     .filter(hasReview)
     .sort(function (a, b) {
-      return String(b.watchedDate || "")
-        .localeCompare(String(a.watchedDate || ""));
+      return Date.parse(b.reviewDate || b.watchedDate) - Date.parse(a.reviewDate || a.watchedDate);
     })
     .slice(0, 5);
 }
@@ -279,29 +300,9 @@ function getAvailableYears() {
 }
 
 function enabledModes() {
-  return Object.keys(settings.modes).filter(
+  return Object.keys(DEFAULT_SETTINGS.modes).filter(
     function (name) {
       return settings.modes[name];
-    }
-  );
-}
-
-function isTop100OnlyMode() {
-  const enabled = enabledModes();
-
-  return enabled.length === 1 &&
-    enabled[0] === "top100";
-}
-
-function getSortedTop100() {
-  const movies = data && Array.isArray(data.top100)
-    ? data.top100
-    : [];
-
-  return movies.filter(isRealMovie).sort(
-    function (a, b) {
-      return Number(a.position || 999) -
-        Number(b.position || 999);
     }
   );
 }
@@ -371,12 +372,11 @@ function buildSlideQueue() {
     slideQueue.push("favorite");
   }
 
-  if (
-    settings.modes.top100 &&
-    getSortedTop100().length
-  ) {
-    slideQueue.push("top100");
-  }
+  (data.lists || []).forEach(function (list) {
+    if (settings.modes[list.name] && list.items.length) {
+      slideQueue.push(list);
+    }
+  });
 
   if (
     settings.modes.worst &&
@@ -396,7 +396,7 @@ function buildSlideQueue() {
     slideQueue.push("empty");
   }
 
-  if (!isTop100OnlyMode()) {
+  if (slideQueue.length > 1) {
     shuffle(slideQueue);
   }
 }
@@ -472,10 +472,6 @@ function showSlide(index) {
         );
         break;
 
-      case "top100":
-        renderTop100();
-        break;
-
       case "worst":
         renderMovie(
           pickRandom(getList("worstRated")),
@@ -490,7 +486,8 @@ function showSlide(index) {
         break;
 
       default:
-        renderEmpty("No movies available.");
+        if (type && type.items) renderList(type);
+        else renderEmpty("No movies available.");
     }
   } catch (error) {
     console.error("Slide error:", error);
@@ -513,30 +510,12 @@ function scheduleNextSlide() {
   }, Number(settings.slideDuration) || 20000);
 }
 
-function renderTop100() {
-  const movies = getSortedTop100();
-
-  if (!movies.length) {
-    renderEmpty("No Top 100 movies found.");
-    return;
-  }
-
-  let movie;
-
-  if (isTop100OnlyMode()) {
-    if (top100SequenceIndex >= movies.length) {
-      top100SequenceIndex = 0;
-    }
-
-    movie = movies[top100SequenceIndex];
-    top100SequenceIndex++;
-  } else {
-    movie = pickRandom(movies);
-  }
-
-  renderMovie(movie, "HENRY'S TOP 100", {
-    top100Rank: movie.position
-  });
+function renderList(list) {
+  const movies = list.items;
+  const movie = enabledModes().length === 1
+    ? movies[listSequenceIndex++ % movies.length]
+    : pickRandom(movies);
+  renderMovie(movie, list.name.toUpperCase(), { listPosition: movie.position });
 }
 
 function posterURL(url, size) {
@@ -553,7 +532,7 @@ function posterURL(url, size) {
 function renderMovie(movie, label, options) {
   options = options || {};
 
-  if (!isRealMovie(movie)) {
+  if (!isRealMovie(movie) && !(options.listPosition && movie && movie.title)) {
     renderEmpty("No movie available.");
     return;
   }
@@ -563,14 +542,14 @@ function renderMovie(movie, label, options) {
 
   let rankHTML = "";
 
-  if (options.top100Rank) {
+  if (options.listPosition) {
     rankHTML = `
-      <div class="top100-rank-callout">
-        <span class="top100-number">
-          #${escapeHTML(options.top100Rank)}
+      <div class="list-rank-callout">
+        <span class="list-number">
+          #${escapeHTML(options.listPosition)}
         </span>
-        <span class="top100-rank-text">
-          BEST MOVIE OF ALL TIME
+        <span class="list-rank-text">
+          ON THIS LIST
         </span>
       </div>
     `;
@@ -606,7 +585,7 @@ function renderMovie(movie, label, options) {
         </h1>
 
         <div class="movie-year">
-          ${escapeHTML(movie.year)}
+          ${escapeHTML(movie.year || "")}
         </div>
 
         <div class="movie-rating">
@@ -649,7 +628,7 @@ function renderFactsOverview() {
     : {};
 
   slideRoot.innerHTML = factPage(
-    "HENRY'S LETTERBOXD",
+    "THEGOODOLDDAIS’ LETTERBOXD",
     [
       [valueOrDash(facts.totalFilms), "FILMS"],
       [valueOrDash(facts.ratings), "RATINGS"],
@@ -705,7 +684,7 @@ function factPage(title, items) {
 function renderRecent() {
   const movies = getRealMovies()
     .filter(function (movie) {
-      return movie.poster;
+      return movie.watchedDate;
     })
     .sort(function (a, b) {
       return String(b.watchedDate || "")
@@ -728,6 +707,9 @@ function renderRecent() {
       <div class="poster-grid">
 
         ${movies.map(function (movie) {
+          if (!movie.poster) {
+            return `<div class="grid-title">${escapeHTML(movie.title)}</div>`;
+          }
           return `
             <img
               class="grid-poster"
@@ -770,7 +752,7 @@ function renderYearRecap(year) {
         </h1>
 
         <div class="year-subtitle">
-          HENRY'S RANKING
+          BY WATCH DATE
         </div>
       </div>
 
@@ -970,7 +952,7 @@ function readSettingsFromUI() {
     slideDuration: Number(slideDuration.value)
   };
 
-  top100SequenceIndex = 0;
+  listSequenceIndex = 0;
 
   saveSettings();
   applyVisualSettings();
@@ -1088,7 +1070,7 @@ $("resetSettings").addEventListener(
   function () {
     settings = cloneSettings(DEFAULT_SETTINGS);
 
-    top100SequenceIndex = 0;
+    listSequenceIndex = 0;
 
     saveSettings();
     applyVisualSettings();
@@ -1147,7 +1129,7 @@ window.addEventListener("offline", function () {
 applyVisualSettings();
 populateSettingsUI();
 
-renderEmpty("Loading Henry's movies...");
+renderEmpty("Loading movies...");
 
 loadCachedData();
 loadData();
