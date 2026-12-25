@@ -249,7 +249,7 @@ function parseRSS(xml) {
     );
 }
 
-export async function getRSSMovies(strict = false, listRefs = []) {
+export async function getRSSMovies(strict = false) {
   try {
     const response =
       await fetchWithTimeout(
@@ -271,12 +271,8 @@ export async function getRSSMovies(strict = false, listRefs = []) {
     if (!response.ok && !strict) return [];
     if (!response.ok) throw Error("RSS HTTP " + response.status);
     const xml = await response.text();
-    for (const item of xml.match(/<item>[\s\S]*?<\/item>/gi) || []) {
-      const url = memberListURL(getTag(item, "link"));
-      if (url) listRefs.push({ url, name: stripHTML(getTag(item, "title")) });
-    }
     const movies = parseRSS(xml);
-    if (strict && (!xml.includes("</rss>") || (!movies.length && !listRefs.length))) {
+    if (strict && (!xml.includes("</rss>") || !movies.length)) {
       throw Error("Missing or invalid Letterboxd feed");
     }
     return movies;
@@ -995,56 +991,11 @@ function readListPage(html, saved, movieMap, items) {
   return blocks.length;
 }
 
-function memberListURL(value) {
-  try {
-    const url = new URL(value, PROFILE_URL);
-    if (url.origin === "https://letterboxd.com" && !url.username && !url.password &&
-        url.pathname.startsWith("/" + USERNAME + "/list/") &&
-        /^\/[^/]+\/list\/[^/]+\/?$/.test(url.pathname)) {
-      return url.origin + url.pathname.replace(/\/?$/, "/");
-    }
-  } catch {}
-  return null;
-}
-
-async function listDirectory() {
-  const refs = new Map();
-  const base = PROFILE_URL + "lists/";
-  let url = base;
-  const visited = new Set();
-  try {
-    while (url) {
-      if (visited.has(url)) throw Error("Repeated directory page");
-      visited.add(url);
-      const response = await fetchWithTimeout(url, { cache: "no-store" });
-      if (!response.ok) return null;
-      const html = await response.text();
-      const before = refs.size;
-      for (const tag of html.match(/<a\b[^>]*>/gi) || []) {
-        const link = memberListURL(getAttr(tag, "href"));
-        if (link) refs.set(link, { url: link, name: getAttr(tag, "title") });
-      }
-      if (!refs.size && /(?:has no public lists|hasn.t created any lists|\b0 lists\b)/i.test(html)) return [];
-      if (before === refs.size) return null;
-      const next = html.match(/<a\b[^>]*(?:rel=["']next["']|class=["'][^"']*\bnext\b[^"']*["'])[^>]*>/i);
-      if (!next) break;
-      url = new URL(getAttr(next[0], "href"), url).href;
-      if (!url.startsWith(base) || !/^page\/\d+\/$/.test(url.slice(base.length))) return null;
-    }
-    return refs.size ? [...refs.values()] : null;
-  } catch {
-    return null;
-  }
-}
-
 async function getLiveList(list, movieMap) {
   const fallback = buildSnapshotList(list, movieMap);
   const saved = new Map([...movieMap.values(), ...fallback].map(movie => [movie.link, movie]));
   const items = [];
   let url = list.url;
-  let id = list.url;
-  let name = list.name;
-  let pageURL = list.pageURL || memberListURL(url);
   let total;
   const visited = new Set();
   try {
@@ -1055,19 +1006,8 @@ async function getLiveList(list, movieMap) {
         headers: { "User-Agent": "Mozilla/5.0 MovieFrame/1.10", Accept: "text/html" },
         cache: "no-store"
       });
-      if (visited.size === 1 && [404, 410].includes(response.status)) {
-        return { id, pageURL, removed: true };
-      }
       if (!response.ok) throw Error("HTTP " + response.status);
       const html = await response.text();
-      if (visited.size === 1) {
-        pageURL = memberListURL(response.url) || pageURL;
-        const identifier = getAttr(html, "data-list-identifier").replace(/&#0*34;/g, '"');
-        const lid = identifier.match(/"lid"\s*:\s*"([a-zA-Z0-9]+)"/)?.[1];
-        if (lid) id = "https://boxd.it/" + lid;
-        const meta = html.match(/<meta\b[^>]*property=["']og:title["'][^>]*>/i)?.[0];
-        name = getAttr(html, "data-list-name") || getAttr(meta || "", "content") || name;
-      }
       if (total === undefined) {
         const count = html.match(/A list of ([\d,]+) films? compiled on Letterboxd/i);
         if (count) total = Number(count[1].replace(/,/g, ""));
@@ -1085,48 +1025,11 @@ async function getLiveList(list, movieMap) {
       }
     }
     if (total !== undefined && items.length !== total) throw Error("Incomplete list");
-    return { id, pageURL, name, items, live: true };
+    return { name: list.name, items, live: true };
   } catch (error) {
     console.warn("List refresh failed", list.name, error.message);
-    return { id, pageURL, name, items: fallback, live: false };
+    return { name: list.name, items: fallback, live: false };
   }
-}
-
-export async function refreshLists(snapshot, movieMap, feedRefs, directory = listDirectory()) {
-  const saved = Object.values(snapshot.lists);
-  const catalog = JSON.parse(fs.readFileSync(path.join(process.cwd(), "data", "lists.json"), "utf8"));
-  const discovered = await directory;
-  const refs = new Map();
-  for (const ref of [...saved, ...catalog]) {
-    refs.set(ref.url, { ...refs.get(ref.url), ...ref });
-  }
-  const knownPages = new Set([...refs.values()].map(ref => ref.pageURL));
-  for (const ref of discovered || feedRefs) {
-    if (!knownPages.has(ref.url) && !refs.has(ref.url)) refs.set(ref.url, ref);
-  }
-  const queue = [...refs.values()];
-  const results = [];
-  let index = 0;
-  async function worker() {
-    while (index < queue.length) {
-      const i = index++;
-      results[i] = await getLiveList(queue[i], movieMap);
-    }
-  }
-  await Promise.all(Array.from({ length: 5 }, worker));
-  const lists = new Map();
-  const removed = [];
-  const publicPages = new Set(discovered?.map(ref => ref.url));
-  for (const list of results) {
-    if (list.removed || (discovered && list.pageURL && !publicPages.has(list.pageURL))) {
-      removed.push(list.id);
-      continue;
-    }
-    if (!list.name) continue;
-    const existing = lists.get(list.id);
-    if (!existing || (!existing.live && list.live)) lists.set(list.id, list);
-  }
-  return { lists: [...lists.values()], removed, complete: discovered !== null };
 }
 
 const posterCache = new Map();
@@ -1392,9 +1295,7 @@ export default async function handler(
     const archive = JSON.parse(fs.readFileSync(
       path.join(process.cwd(), "data", "activity.json"), "utf8"
     ));
-    const directory = listDirectory();
-    const feedRefs = [];
-    const rssMovies = combineHistory(archive, await getRSSMovies(false, feedRefs)).filter(item =>
+    const rssMovies = combineHistory(archive, await getRSSMovies()).filter(item =>
       !item.pubDate || Date.parse(item.pubDate) > Date.parse(snapshot.exportedAt)
     );
 
@@ -1527,8 +1428,8 @@ export default async function handler(
     const recent = movies.filter(movie => movie.watchedDate && movie.year)
       .sort((a, b) => b.watchedDate.localeCompare(a.watchedDate))
       .slice(0, 5);
-    const [inventory, favorites] = await Promise.all([
-      refreshLists(snapshot, movieMap, feedRefs, directory),
+    const [lists, favorites] = await Promise.all([
+      Promise.all(Object.values(snapshot.lists).map(list => getLiveList(list, movieMap))),
       getLiveFavorites(snapshot, movieMap),
       Promise.all(recent.map(async movie => {
         const html = await filmPage(movie.link);
@@ -1541,7 +1442,6 @@ export default async function handler(
     for (const entry of combinedDiary) {
       entry.runtime = runtimes[normalizeKey(entry.title, entry.year)] || null;
     }
-    const { lists } = inventory;
     await enrichLists(lists);
 
     const yearLists =
@@ -1586,8 +1486,6 @@ export default async function handler(
       favorites,
 
       lists,
-      listDirectoryComplete: inventory.complete,
-      removedLists: inventory.removed,
 
       yearLists,
 
