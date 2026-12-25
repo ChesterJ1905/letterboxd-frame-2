@@ -1411,8 +1411,8 @@ export default async function handler(
             targetDate
         );
 
-    const recent = movies.filter(movie => movie.review && movie.year)
-      .sort((a, b) => Date.parse(b.reviewDate || b.watchedDate) - Date.parse(a.reviewDate || a.watchedDate))
+    const recent = movies.filter(movie => movie.watchedDate && movie.year)
+      .sort((a, b) => b.watchedDate.localeCompare(a.watchedDate))
       .slice(0, 5);
     const [lists, favorites] = await Promise.all([
       Promise.all(Object.values(snapshot.lists).map(list => getLiveList(list, movieMap))),

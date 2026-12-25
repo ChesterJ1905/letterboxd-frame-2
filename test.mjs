@@ -79,13 +79,17 @@ vm.runInContext(read("script.js").split("// Start the frame.")[0] + `
   assert.match(slideRoot.innerHTML, />3<.*\\n.*>200</);
   renderYearToDate("2024-12-31");
   assert.ok(slideRoot.innerHTML.includes(">366<"));
-  data = payload;
-  const film = getRecentReviews()[0];
+  const film = { title: "New watch", year: 2026, watchedDate: "2026-07-19" };
+  data = { movies: [film] };
   film.topReview = { author: "critic", text: "A & B" };
-  renderMovie(film, "RECENT REVIEW +", { plus: true });
+  buildSlideQueue();
+  assert.ok(slideQueue.includes("recentWatchedPlus"));
+  showSlide(slideQueue.indexOf("recentWatchedPlus"));
+  assert.ok(slideRoot.innerHTML.includes("RECENTLY WATCHED +"));
+  assert.ok(slideRoot.innerHTML.includes("New watch"));
   assert.ok(slideRoot.innerHTML.includes("@critic"));
   assert.ok(slideRoot.innerHTML.includes("A &amp; B"));
-  film.topReview = null;
+  data = payload;
   settings.modes.favorites = true;
   buildSlideQueue();
   slideQueue.forEach((mode, index) => {

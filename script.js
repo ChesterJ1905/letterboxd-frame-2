@@ -3,7 +3,7 @@ const DEFAULT_SETTINGS = {
   modes: {
     random: true,
     recentReviews: true,
-    recentReviewPlus: true,
+    recentWatchedPlus: true,
     yearToDate: true,
     facts: true,
     topRated: true,
@@ -66,6 +66,10 @@ function loadSettings() {
       saved.backgroundColor1 = saved.backgroundColor;
     }
 
+    if (saved.modes && "recentReviewPlus" in saved.modes) {
+      saved.modes.recentWatchedPlus ??= saved.modes.recentReviewPlus;
+      delete saved.modes.recentReviewPlus;
+    }
     return Object.assign({}, DEFAULT_SETTINGS, saved, {
       modes: Object.assign(
         {},
@@ -347,8 +351,8 @@ function buildSlideQueue() {
     slideQueue.push("recentReview");
   }
   if (settings.modes.yearToDate) slideQueue.push("yearToDate");
-  if (settings.modes.recentReviewPlus && getRecentReviews().length) {
-    slideQueue.push("recentReviewPlus");
+  if (settings.modes.recentWatchedPlus && movies.some(movie => movie.watchedDate)) {
+    slideQueue.push("recentWatchedPlus");
   }
 
   if (settings.modes.facts) {
@@ -442,10 +446,8 @@ function showSlide(index) {
         renderYearToDate();
         break;
 
-      case "recentReviewPlus": {
-        const recent = getRecentReviews();
-        const paired = recent.filter(movie => movie.topReview?.text);
-        renderMovie(pickRandom(paired.length ? paired : recent), "RECENT REVIEW +", { plus: true });
+      case "recentWatchedPlus": {
+        renderMovie(pickRandom(getRecentlyWatched(5)), "RECENTLY WATCHED +", { plus: true });
         break;
       }
 
@@ -602,8 +604,8 @@ function renderMovie(movie, label, options) {
         </h1>
 
         ${options.plus ? `
-          <div class="review-label">Your review ${makeStars(movie.rating)}</div>
-          <div class="movie-review">“${escapeHTML(review)}”</div>
+          <div class="review-label">${escapeHTML(movie.year)} · Watched ${escapeHTML(formatDate(movie.watchedDate))}</div>
+          ${movie.rating ? `<div class="movie-rating">${makeStars(movie.rating)}</div>` : ""}
           <div class="review-label">Top Letterboxd review${movie.topReview ? " · @" + escapeHTML(movie.topReview.author) : ""}</div>
           <div class="movie-review">${movie.topReview ? "“" + escapeHTML(movie.topReview.text) + "”" : "No top review available."}</div>
         ` : `
@@ -721,8 +723,8 @@ function factPage(title, items) {
   `;
 }
 
-function renderRecent() {
-  const movies = getRealMovies()
+function getRecentlyWatched(limit) {
+  return getRealMovies()
     .filter(function (movie) {
       return movie.watchedDate;
     })
@@ -730,7 +732,11 @@ function renderRecent() {
       return String(b.watchedDate || "")
         .localeCompare(String(a.watchedDate || ""));
     })
-    .slice(0, 12);
+    .slice(0, limit);
+}
+
+function renderRecent() {
+  const movies = getRecentlyWatched(12);
 
   if (!movies.length) {
     renderEmpty("No recent movies found.");
