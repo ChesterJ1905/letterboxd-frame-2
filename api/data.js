@@ -153,7 +153,7 @@ function extractPoster(
     : "";
 }
 
-function normalizeKey(
+export function normalizeKey(
   name,
   year
 ) {
@@ -514,14 +514,30 @@ function mergeDiary(
   );
 }
 
-export async function getTopReview(link) {
+export async function filmPage(link) {
   const slug = /^https:\/\/letterboxd\.com\/(?:[\w-]+\/)?film\/([\w-]+)\//.exec(link)?.[1];
   const url = slug ? "https://letterboxd.com/film/" + slug + "/" : link;
   if (!slug && !/^https:\/\/boxd\.it\/\w+\/?$/.test(url)) return null;
   try {
     const response = await fetchWithTimeout(url);
     if (!response.ok) return null;
-    const html = await response.text();
+    return await response.text();
+  } catch {
+    return null;
+  }
+}
+
+export function runtime(html) {
+  const minutes = html?.match(/(\d+)(?:&nbsp;|\s)+mins?\b/i);
+  return Number(minutes?.[1]) || null;
+}
+
+export async function getTopReview(link) {
+    return parseTopReview(await filmPage(link));
+}
+
+function parseTopReview(html) {
+    if (!html) return null;
     const start = html.search(/Popular reviews<\/a>/i);
     if (start < 0) return null;
     const article = html.slice(start).match(/<article\b[^>]*data-person="([^"]+)"[^>]*>[\s\S]*?<\/article>/i);
@@ -529,9 +545,6 @@ export async function getTopReview(link) {
     const body = article[0].match(/<div[^>]*\bjs-review-body\b[^>]*>([\s\S]*?)<\/div>/i);
     const text = body && stripHTML(body[1]);
     return text ? { author: article[1], text } : null;
-  } catch {
-    return null;
-  }
 }
 
 function getTodayInNewYork() {
@@ -1317,6 +1330,7 @@ export default async function handler(
         movieMap
       );
 
+    const runtimes = JSON.parse(fs.readFileSync(path.join(process.cwd(), "data", "runtimes.json"), "utf8"));
     const counts = new Map();
     for (const entry of combinedDiary) {
       const key = normalizeKey(entry.title, entry.year);
@@ -1418,10 +1432,16 @@ export default async function handler(
       Promise.all(Object.values(snapshot.lists).map(list => getLiveList(list, movieMap))),
       getLiveFavorites(snapshot, movieMap),
       Promise.all(recent.map(async movie => {
-        movie.topReview = await getTopReview(movie.link);
+        const html = await filmPage(movie.link);
+        movie.topReview = parseTopReview(html);
+        const key = normalizeKey(movie.title, movie.year);
+        runtimes[key] ||= runtime(html);
       }))
     ]);
 
+    for (const entry of combinedDiary) {
+      entry.runtime = runtimes[normalizeKey(entry.title, entry.year)] || null;
+    }
     await enrichLists(lists);
 
     const yearLists =

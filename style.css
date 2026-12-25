@@ -83,6 +83,42 @@ select {
 
 /* Movie slides */
 
+.rewatches, .watch-time {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+}
+.leaders {
+  display: flex;
+  justify-content: center;
+  gap: 3vw;
+  margin-top: 3vh;
+}
+.leaders > div { width: 27vw; }
+.leaders img, .missing-art {
+  display: block;
+  height: min(55vh, 39vw);
+  width: 100%;
+  object-fit: contain;
+}
+.leaders strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 2vh 0 1vh;
+  font: 600 min(2.2vw, 4vh)/1.12 Georgia, serif;
+}
+.leaders span, .watch-time span {
+  font-size: min(1.8vw, 3.5vh);
+  opacity: .75;
+}
+.watch-time > div { font: min(17vw, 36vh)/1.2 Georgia, serif; }
+.watch-time small { font-size: .46em; opacity: .65; }
+.watch-time p { font-size: min(3vw, 6vh); margin: 3vh 0; }
+
 .year-progress {
   height: 100%;
   display: grid;

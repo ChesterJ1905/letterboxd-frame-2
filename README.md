@@ -8,7 +8,11 @@ Run npm test for offline API and slideshow checks. For a fresh snapshot, run pyt
 
 ## Diary archive
 
-The frame checks RSS every five minutes. Separately, .github/workflows/activity.yml schedules an hourly GitHub Actions run at minute 17 UTC on ChesterJ1905/letterboxd-frame-2. It runs node archive.mjs and commits only data/activity.json when the feed adds or changes entries. This includes public review text and watch dates in Git history. Keep the repository private if needed.
+The frame checks RSS every five minutes. Separately, .github/workflows/activity.yml schedules an hourly GitHub Actions run at minute 17 UTC on ChesterJ1905/letterboxd-frame-2. It runs `node archive.mjs` and `node runtimes.mjs` and commits changes to data/activity.json and data/runtimes.json. This includes public review text and watch dates in Git history. Keep the repository private if needed.
+
+Most Rewatched ranks films by all logged watches, breaking ties by latest watch date. Watch Time This Year counts each diary entry through today in New York, including repeats. The hourly job looks up missing runtimes on Letterboxd. The frame shows how many watches lack a runtime and omits them from the total until available.
+
+Four 2026 diary titles lacked Letterboxd runtimes. Their saved minutes assume a complete series and sum the listed episode lengths for [Monsters of God](https://www.primevideo.com/region/na/detail/0I86T1FQGAUZUH5YS88ACN3CPY), [The Way Down](https://tv.apple.com/us/show/the-way-down-god-greed-and-the-cult-of-gwen-shamblin/umc.cmc.3hewgw6b0l8rzpp6jqkmdtezo), [Friends Like These](https://tv.apple.com/us/show/friends-like-these-the-murder-of-skylar-neese/umc.cmc.17jhvxwvjnv6wzrybpct6oxob) and [Murder in Glitterball City](https://tv.apple.com/us/show/murder-in-glitterball-city/umc.cmc.6v99mb0n650mnhb7c2t3e1ekn).
 
 Push the workflow and project files to main, the default branch. Enable Actions, allow the workflow to write repository contents and ensure branch rules allow the bot to push. Run Save Letterboxd activity manually from Actions to verify setup. Connect Vercel production to main so archive commits deploy. Pull before making local changes. No additional database credentials are required.
 

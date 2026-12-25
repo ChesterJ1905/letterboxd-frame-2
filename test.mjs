@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
-import handler, { combineHistory, getTopReview } from "./api/data.js";
+import handler, { combineHistory, getTopReview, runtime } from "./api/data.js";
 
 const read = file => fs.readFileSync(file, "utf8");
 const snapshot = JSON.parse(read("data/letterboxd-export.json"));
@@ -20,6 +20,8 @@ async function request(xml, mock) {
   return result;
 }
 const payload = await request();
+assert.equal(runtime('<p class="text-footer"> 108&nbsp;mins </p>'), 108);
+assert.equal(runtime(null), null);
 global.fetch = async url => {
   assert.equal(url, "https://letterboxd.com/film/test/");
   return { ok: true, text: async () => 'Popular reviews</a><article data-person="critic"><div class="js-review-body"><p>A &amp; B</p></div></article><article data-person="second"></article>' };
@@ -46,6 +48,8 @@ const replay = await request(archive.map(item => `<item>
   <letterboxd:watchedDate>${item.watchedDate}</letterboxd:watchedDate>
   <pubDate>${item.pubDate}</pubDate></item>`).join(""));
 assert.equal(replay.diary.length, payload.diary.length);
+assert.deepEqual(replay.movies.map(movie => movie.watchCount), payload.movies.map(movie => movie.watchCount));
+assert.deepEqual(replay.diary.map(entry => entry.runtime), payload.diary.map(entry => entry.runtime));
 const repeated = await request([1, 2].map(id => `<item><guid>test-${id}</guid>
   <letterboxd:filmTitle>Same day rewatch</letterboxd:filmTitle>
   <letterboxd:filmYear>2025</letterboxd:filmYear>
@@ -79,7 +83,18 @@ vm.runInContext(read("script.js").split("// Start the frame.")[0] + `
   assert.match(slideRoot.innerHTML, />3<.*\\n.*>200</);
   renderYearToDate("2024-12-31");
   assert.ok(slideRoot.innerHTML.includes(">366<"));
+  data.diary.forEach(entry => entry.runtime = 95);
+  data.diary[1].runtime = null;
+  renderWatchTime("2026-07-19");
+  assert.ok(slideRoot.innerHTML.includes("3<small>h</small> 10<small>m"));
+  assert.ok(slideRoot.innerHTML.includes("Missing runtimes for 1"));
   const film = { title: "New watch", year: 2026, watchedDate: "2026-07-19" };
+  data = { movies: [film, { ...film, title: "Older", watchCount: 3 },
+    { ...film, title: "Leader", watchCount: 5 }] };
+  renderMostRewatched();
+  assert.ok(slideRoot.innerHTML.includes("5 watches"));
+  assert.ok(slideRoot.innerHTML.indexOf("Leader") < slideRoot.innerHTML.indexOf("Older"));
+  assert.ok(!slideRoot.innerHTML.includes("New watch"));
   data = { movies: [film] };
   film.topReview = { author: "critic", text: "A & B" };
   buildSlideQueue();
@@ -89,6 +104,22 @@ vm.runInContext(read("script.js").split("// Start the frame.")[0] + `
   assert.ok(slideRoot.innerHTML.includes("New watch"));
   assert.ok(slideRoot.innerHTML.includes("@critic"));
   assert.ok(slideRoot.innerHTML.includes("A &amp; B"));
+  const savedModes = settings.modes;
+  settings.modes = { yearAgoToday: true };
+  const today = todayInNewYork();
+  const lastYear = (Number(today.slice(0, 4)) - 1) + today.slice(4);
+  data = { diary: [film, { ...film, title: "Second film" }].map(movie =>
+    ({ ...movie, watchedDate: lastYear })) };
+  data.diary.push({ ...film, watchedDate: today });
+  buildSlideQueue();
+  assert.equal(slideQueue.length, 2);
+  showSlide(slideQueue.findIndex(item => item.movie.title === "Second film"));
+  assert.ok(slideRoot.innerHTML.includes("Second film"));
+  assert.ok(slideRoot.innerHTML.includes("WATCHED A YEAR AGO"));
+  data.diary = [];
+  buildSlideQueue();
+  assert.equal(slideQueue[0], "noYearAgo");
+  settings.modes = savedModes;
   data = payload;
   settings.modes.favorites = true;
   buildSlideQueue();

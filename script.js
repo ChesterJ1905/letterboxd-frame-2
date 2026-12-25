@@ -5,11 +5,14 @@ const DEFAULT_SETTINGS = {
     recentReviews: true,
     recentWatchedPlus: true,
     yearToDate: true,
+    mostRewatched: true,
+    watchTime: true,
     facts: true,
     topRated: true,
     recent: true,
     favorites: false,
     yearRecap: true,
+    yearAgoToday: true,
     "Fucking Theatre Kids": true,
     "Movies with Surprise Scissoring": true,
     "No Guts November": true,
@@ -351,6 +354,10 @@ function buildSlideQueue() {
     slideQueue.push("recentReview");
   }
   if (settings.modes.yearToDate) slideQueue.push("yearToDate");
+  if (settings.modes.watchTime) slideQueue.push("watchTime");
+  if (settings.modes.mostRewatched && movies.some(movie => movie.watchCount > 1)) {
+    slideQueue.push("mostRewatched");
+  }
   if (settings.modes.recentWatchedPlus && movies.some(movie => movie.watchedDate)) {
     slideQueue.push("recentWatchedPlus");
   }
@@ -359,9 +366,13 @@ function buildSlideQueue() {
     slideQueue.push("factsOverview");
     slideQueue.push("factsActivity");
 
-    if (getList("yearAgoToday").length) {
-      slideQueue.push("yearAgoToday");
+  }
+
+  if (settings.modes.yearAgoToday) {
+    for (const movie of watchedLastYear()) {
+      slideQueue.push({ type: "yearAgoToday", movie });
     }
+    if (!slideQueue.length && enabledModes().length === 1) slideQueue.push("noYearAgo");
   }
 
   if (
@@ -442,6 +453,12 @@ function showSlide(index) {
         );
         break;
 
+      case "mostRewatched":
+        renderMostRewatched();
+        break;
+      case "watchTime":
+        renderWatchTime();
+        break;
       case "yearToDate":
         renderYearToDate();
         break;
@@ -466,11 +483,8 @@ function showSlide(index) {
         renderFactsActivity();
         break;
 
-      case "yearAgoToday":
-        renderMovie(
-          pickRandom(getList("yearAgoToday")),
-          "ONE YEAR AGO TODAY"
-        );
+      case "noYearAgo":
+        renderEmpty("No movies logged on this date last year.");
         break;
 
       case "topRated":
@@ -505,7 +519,8 @@ function showSlide(index) {
         break;
 
       default:
-        if (type && type.items) renderList(type);
+        if (type?.type === "yearAgoToday") renderMovie(type.movie, "WATCHED A YEAR AGO");
+        else if (type && type.items) renderList(type);
         else renderEmpty("No movies available.");
     }
   } catch (error) {
@@ -642,15 +657,58 @@ function renderMovie(movie, label, options) {
   `;
 }
 
-function renderYearToDate(today = new Intl.DateTimeFormat("sv-SE", {
-  timeZone: "America/New_York"
-}).format(new Date())) {
+function todayInNewYork() {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "America/New_York" }).format(new Date());
+}
+
+function watchedLastYear(today = todayInNewYork()) {
+  const target = (Number(today.slice(0, 4)) - 1) + today.slice(4);
+  return getList("diary").filter(movie => movie.watchedDate === target);
+}
+
+function renderMostRewatched() {
+  const leaders = getRealMovies().filter(movie => movie.watchCount > 1)
+    .sort((a, b) => b.watchCount - a.watchCount ||
+      String(b.watchedDate || "").localeCompare(a.watchedDate || ""))
+    .slice(0, 3);
+  slideRoot.innerHTML = `
+    <section class="rewatches">
+      <h2 class="eyebrow">MOST REWATCHED · ALL TIME</h2>
+      <div class="leaders">
+        ${leaders.map(movie => `
+          <div>
+            ${movie.poster ? `<img src="${escapeAttribute(posterURL(movie.poster))}" alt="">` : '<div class="missing-art"></div>'}
+            <strong>${escapeHTML(movie.title)}</strong>
+            <span>${Number(movie.watchCount)} watches</span>
+          </div>`).join("")}
+      </div>
+    </section>`;
+}
+
+function yearEntries(today) {
+  const start = today.slice(0, 4) + "-01-01";
+  return (data.diary || []).filter(entry => entry.watchedDate >= start && entry.watchedDate <= today);
+}
+
+function renderWatchTime(today = todayInNewYork()) {
+  const entries = yearEntries(today);
+  const known = entries.filter(entry => entry.runtime > 0);
+  const minutes = known.reduce((sum, entry) => sum + entry.runtime, 0);
+  const missing = entries.length - known.length;
+  slideRoot.innerHTML = `
+    <section class="watch-time">
+      <h2 class="eyebrow">WATCH TIME · ${today.slice(0, 4)}</h2>
+      <div>${Math.floor(minutes / 60)}<small>h</small> ${minutes % 60}<small>m</small></div>
+      <p>${Math.floor(minutes / 1440)} days, ${Math.floor(minutes / 60) % 24} hours and ${minutes % 60} minutes</p>
+      <span>${known.length} logged watches${missing ? " · Missing runtimes for " + missing : " · Includes rewatches"}</span>
+    </section>`;
+}
+
+function renderYearToDate(today = todayInNewYork()) {
   const year = today.slice(0, 4);
   const start = year + "-01-01";
   const day = 1 + (Date.parse(today) - Date.parse(start)) / 86400000;
-  const watched = (data.diary || []).filter(entry =>
-    entry.watchedDate >= start && entry.watchedDate <= today
-  ).length;
+  const watched = yearEntries(today).length;
   slideRoot.innerHTML = `
     <section class="year-progress">
       <div><strong>${watched}</strong>Movies watched in ${year}</div>
