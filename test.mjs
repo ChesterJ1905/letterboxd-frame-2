@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
-import handler, { combineHistory } from "./api/data.js";
+import handler, { combineHistory, getTopReview } from "./api/data.js";
 
 const read = file => fs.readFileSync(file, "utf8");
 const snapshot = JSON.parse(read("data/letterboxd-export.json"));
@@ -20,6 +20,12 @@ async function request(xml, mock) {
   return result;
 }
 const payload = await request();
+global.fetch = async url => {
+  assert.equal(url, "https://letterboxd.com/film/test/");
+  return { ok: true, text: async () => 'Popular reviews</a><article data-person="critic"><div class="js-review-body"><p>A &amp; B</p></div></article><article data-person="second"></article>' };
+};
+assert.deepEqual(await getTopReview("https://letterboxd.com/user/film/test/2/"),
+  { author: "critic", text: "A & B" });
 assert.equal(payload.username, "thegoodolddais");
 const archive = JSON.parse(read("data/activity.json"));
 const additions = archive.filter(item => Date.parse(item.pubDate) > Date.parse(snapshot.exportedAt));
@@ -67,6 +73,19 @@ const context = vm.createContext({
 });
 vm.runInContext(read("script.js").split("// Start the frame.")[0] + `
   data = payload;
+  data = { diary: ["2025-12-31", "2026-01-01", "2026-07-19", "2026-07-19", "2026-07-20"]
+    .map(watchedDate => ({ watchedDate })) };
+  renderYearToDate("2026-07-19");
+  assert.match(slideRoot.innerHTML, />3<.*\\n.*>200</);
+  renderYearToDate("2024-12-31");
+  assert.ok(slideRoot.innerHTML.includes(">366<"));
+  data = payload;
+  const film = getRecentReviews()[0];
+  film.topReview = { author: "critic", text: "A & B" };
+  renderMovie(film, "RECENT REVIEW +", { plus: true });
+  assert.ok(slideRoot.innerHTML.includes("@critic"));
+  assert.ok(slideRoot.innerHTML.includes("A &amp; B"));
+  film.topReview = null;
   settings.modes.favorites = true;
   buildSlideQueue();
   slideQueue.forEach((mode, index) => {

@@ -514,6 +514,26 @@ function mergeDiary(
   );
 }
 
+export async function getTopReview(link) {
+  const slug = /^https:\/\/letterboxd\.com\/(?:[\w-]+\/)?film\/([\w-]+)\//.exec(link)?.[1];
+  const url = slug ? "https://letterboxd.com/film/" + slug + "/" : link;
+  if (!slug && !/^https:\/\/boxd\.it\/\w+\/?$/.test(url)) return null;
+  try {
+    const response = await fetchWithTimeout(url);
+    if (!response.ok) return null;
+    const html = await response.text();
+    const start = html.search(/Popular reviews<\/a>/i);
+    if (start < 0) return null;
+    const article = html.slice(start).match(/<article\b[^>]*data-person="([^"]+)"[^>]*>[\s\S]*?<\/article>/i);
+    if (!article) return null;
+    const body = article[0].match(/<div[^>]*\bjs-review-body\b[^>]*>([\s\S]*?)<\/div>/i);
+    const text = body && stripHTML(body[1]);
+    return text ? { author: article[1], text } : null;
+  } catch {
+    return null;
+  }
+}
+
 function getTodayInNewYork() {
   const parts =
     new Intl.DateTimeFormat(
@@ -1391,9 +1411,15 @@ export default async function handler(
             targetDate
         );
 
+    const recent = movies.filter(movie => movie.review && movie.year)
+      .sort((a, b) => Date.parse(b.reviewDate || b.watchedDate) - Date.parse(a.reviewDate || a.watchedDate))
+      .slice(0, 5);
     const [lists, favorites] = await Promise.all([
       Promise.all(Object.values(snapshot.lists).map(list => getLiveList(list, movieMap))),
-      getLiveFavorites(snapshot, movieMap)
+      getLiveFavorites(snapshot, movieMap),
+      Promise.all(recent.map(async movie => {
+        movie.topReview = await getTopReview(movie.link);
+      }))
     ]);
 
     await enrichLists(lists);

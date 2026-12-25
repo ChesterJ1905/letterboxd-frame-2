@@ -3,6 +3,8 @@ const DEFAULT_SETTINGS = {
   modes: {
     random: true,
     recentReviews: true,
+    recentReviewPlus: true,
+    yearToDate: true,
     facts: true,
     topRated: true,
     recent: true,
@@ -344,6 +346,10 @@ function buildSlideQueue() {
   ) {
     slideQueue.push("recentReview");
   }
+  if (settings.modes.yearToDate) slideQueue.push("yearToDate");
+  if (settings.modes.recentReviewPlus && getRecentReviews().length) {
+    slideQueue.push("recentReviewPlus");
+  }
 
   if (settings.modes.facts) {
     slideQueue.push("factsOverview");
@@ -431,6 +437,17 @@ function showSlide(index) {
           "RANDOM REVIEW"
         );
         break;
+
+      case "yearToDate":
+        renderYearToDate();
+        break;
+
+      case "recentReviewPlus": {
+        const recent = getRecentReviews();
+        const paired = recent.filter(movie => movie.topReview?.text);
+        renderMovie(pickRandom(paired.length ? paired : recent), "RECENT REVIEW +", { plus: true });
+        break;
+      }
 
       case "recentReview":
         renderMovie(
@@ -556,7 +573,7 @@ function renderMovie(movie, label, options) {
   }
 
   slideRoot.innerHTML = `
-    <section class="movie-slide">
+    <section class="movie-slide ${options.plus ? "paired" : ""}">
 
       <div class="poster-column">
         ${
@@ -584,6 +601,12 @@ function renderMovie(movie, label, options) {
           ${escapeHTML(title)}
         </h1>
 
+        ${options.plus ? `
+          <div class="review-label">Your review ${makeStars(movie.rating)}</div>
+          <div class="movie-review">“${escapeHTML(review)}”</div>
+          <div class="review-label">Top Letterboxd review${movie.topReview ? " · @" + escapeHTML(movie.topReview.author) : ""}</div>
+          <div class="movie-review">${movie.topReview ? "“" + escapeHTML(movie.topReview.text) + "”" : "No top review available."}</div>
+        ` : `
         <div class="movie-year">
           ${escapeHTML(movie.year || "")}
         </div>
@@ -610,10 +633,27 @@ function renderMovie(movie, label, options) {
             : ""
         }
 
+        `}
       </div>
 
     </section>
   `;
+}
+
+function renderYearToDate(today = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "America/New_York"
+}).format(new Date())) {
+  const year = today.slice(0, 4);
+  const start = year + "-01-01";
+  const day = 1 + (Date.parse(today) - Date.parse(start)) / 86400000;
+  const watched = (data.diary || []).filter(entry =>
+    entry.watchedDate >= start && entry.watchedDate <= today
+  ).length;
+  slideRoot.innerHTML = `
+    <section class="year-progress">
+      <div><strong>${watched}</strong>Movies watched in ${year}</div>
+      <div><strong>${day}</strong>Day of the year</div>
+    </section>`;
 }
 
 function valueOrDash(value) {
