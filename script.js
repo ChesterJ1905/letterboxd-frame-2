@@ -3,20 +3,19 @@ const DEFAULT_SETTINGS = {
   modes: {
     random: true,
     recentReviews: true,
-    recentWatchedPlus: true,
-    yearToDate: true,
-    mostRewatched: true,
+    recentWatchedPlus: false,
+    yearToDate: false,
+    mostRewatched: false,
     watchTime: true,
+    yearRatings: true,
+    yearLeaderboard: true,
+    bestReleaseYears: true,
     facts: true,
     topRated: true,
     recent: true,
     favorites: false,
     yearRecap: true,
     yearAgoToday: true,
-    "Fucking Theatre Kids": true,
-    "Movies with Surprise Scissoring": true,
-    "No Guts November": true,
-    "Nun Movies": true,
     worst: true
   },
   backgroundColor1: "#0b1117",
@@ -69,9 +68,18 @@ function loadSettings() {
       saved.backgroundColor1 = saved.backgroundColor;
     }
 
-    if (saved.modes && "recentReviewPlus" in saved.modes) {
-      saved.modes.recentWatchedPlus ??= saved.modes.recentReviewPlus;
+    if (saved.modes && !saved.modeDefaultsVersion) {
       delete saved.modes.recentReviewPlus;
+      delete saved.modes.recentWatchedPlus;
+      delete saved.modes.yearToDate;
+    }
+    if (saved.modes && (saved.modeDefaultsVersion || 0) < 2) {
+      delete saved.modes.mostRewatched;
+      if (!Object.keys(DEFAULT_SETTINGS.modes).some(key =>
+        saved.modes[key] ?? DEFAULT_SETTINGS.modes[key]
+      )) {
+        saved.modes.watchTime = true;
+      }
     }
     return Object.assign({}, DEFAULT_SETTINGS, saved, {
       modes: Object.assign(
@@ -89,7 +97,7 @@ function saveSettings() {
   try {
     localStorage.setItem(
       "movieFrameSettings",
-      JSON.stringify(settings)
+      JSON.stringify({ ...settings, modeDefaultsVersion: 2 })
     );
   } catch (error) {
     console.warn("Unable to save settings", error);
@@ -148,9 +156,17 @@ function loadCachedData() {
 
 function preserveListCache(incoming, previous) {
   if (!previous || !previous.lists) return;
+  if (!incoming.listDirectoryComplete) {
+    for (const old of previous.lists) {
+      if (!old.id || incoming.removedLists?.includes(old.id)) continue;
+      if (!incoming.lists.some(list => list.id === old.id || (old.pageURL && list.pageURL === old.pageURL))) {
+        incoming.lists.push(old);
+      }
+    }
+  }
   incoming.lists = incoming.lists.map(function (list) {
     const cached = previous.lists.find(function (old) {
-      return old.name === list.name;
+      return old.id && list.id ? old.id === list.id : old.name === list.name;
     });
     if (!cached) return list;
     if (!list.live && cached.live) return cached;
@@ -201,6 +217,7 @@ async function loadData() {
 
     preserveListCache(incoming, data);
     data = incoming;
+    if (!settingsPanel.classList.contains("hidden")) renderListSettings(true);
     lastUpdatedAt = new Date();
 
     saveCachedData();
@@ -297,10 +314,16 @@ function getRecentReviews() {
     .slice(0, 5);
 }
 
+function recapLists() {
+  const lists = { ...data?.yearLists };
+  for (const list of data?.lists || []) {
+    if (/^\d{4}$/.test(list.name)) lists[list.name] = list.items;
+  }
+  return lists;
+}
+
 function getAvailableYears() {
-  const lists = data && data.yearLists
-    ? data.yearLists
-    : {};
+  const lists = recapLists();
 
   return Object.keys(lists).filter(function (year) {
     return Array.isArray(lists[year]) &&
@@ -308,12 +331,23 @@ function getAvailableYears() {
   });
 }
 
+function listMode(list) {
+  return "list:" + (list.id || list.name);
+}
+
+function listEnabled(list) {
+  const saved = settings.modes[listMode(list)];
+  if (saved !== undefined) return saved;
+  // Retain name-based preferences from older installations.
+  if (!(list.name in DEFAULT_SETTINGS.modes) && typeof settings.modes[list.name] === "boolean") {
+    return settings.modes[list.name];
+  }
+  return true;
+}
+
 function enabledModes() {
-  return Object.keys(DEFAULT_SETTINGS.modes).filter(
-    function (name) {
-      return settings.modes[name];
-    }
-  );
+  return Object.keys(DEFAULT_SETTINGS.modes).filter(name => settings.modes[name])
+    .concat((data?.lists || []).filter(listEnabled).map(listMode));
 }
 
 function getList(name) {
@@ -355,6 +389,9 @@ function buildSlideQueue() {
   }
   if (settings.modes.yearToDate) slideQueue.push("yearToDate");
   if (settings.modes.watchTime) slideQueue.push("watchTime");
+  if (settings.modes.yearRatings) slideQueue.push("yearRatings");
+  if (settings.modes.yearLeaderboard) slideQueue.push("yearLeaderboard");
+  if (settings.modes.bestReleaseYears) slideQueue.push("bestReleaseYears");
   if (settings.modes.mostRewatched && movies.some(movie => movie.watchCount > 1)) {
     slideQueue.push("mostRewatched");
   }
@@ -394,7 +431,7 @@ function buildSlideQueue() {
   }
 
   (data.lists || []).forEach(function (list) {
-    if (settings.modes[list.name] && list.items.length) {
+    if (listEnabled(list) && list.items.length) {
       slideQueue.push(list);
     }
   });
@@ -455,6 +492,15 @@ function showSlide(index) {
 
       case "mostRewatched":
         renderMostRewatched();
+        break;
+      case "bestReleaseYears":
+        renderYearLeaderboard(true);
+        break;
+      case "yearLeaderboard":
+        renderYearLeaderboard();
+        break;
+      case "yearRatings":
+        renderYearRatings();
         break;
       case "watchTime":
         renderWatchTime();
@@ -690,6 +736,70 @@ function yearEntries(today) {
   return (data.diary || []).filter(entry => entry.watchedDate >= start && entry.watchedDate <= today);
 }
 
+function rankedYears(today, byRelease = false) {
+  const years = new Map();
+  const entries = byRelease ? getRealMovies() : data.diary || [];
+  for (const entry of entries) {
+    const { watchedDate, rating } = entry;
+    if (!byRelease && (!/^\d{4}-\d{2}-\d{2}$/.test(watchedDate) || watchedDate > today)) continue;
+    if (!Number.isInteger(rating * 2) || rating < 0.5 || rating > 5) continue;
+    const year = byRelease ? String(entry.year) : watchedDate.slice(0, 4);
+    const row = years.get(year) || { year, count: 0, sum: 0 };
+    row.sum += Number(rating);
+    row.count++;
+    years.set(year, row);
+  }
+  return [...years.values()]
+    .map(({ year, count, sum }) => ({ year, count, average: sum / count }))
+    .sort((a, b) => b.average - a.average
+      || b.count - a.count || b.year - a.year);
+}
+
+function renderYearLeaderboard(byRelease = false) {
+  const rows = rankedYears(todayInNewYork(), byRelease).slice(0, 8);
+  if (!rows.length) return renderEmpty(byRelease ? "No rated movies yet." : "No rated diary entries yet.");
+  const unit = byRelease ? "film" : "rating";
+  slideRoot.innerHTML = `
+    <section class="year-leaders">
+      <h2>${byRelease ? "Best release years" : "Average rating by year watched"}</h2>
+      <ol>
+        ${rows.map(({ year, count, average }, i) => `
+          <li>
+            <span>#${i + 1}</span>
+            <strong>${year}</strong>
+            <div><div style="width:${average * 20}%"></div></div>
+            <b>${average.toFixed(2)} ★</b>
+            <span>${count} ${unit}${count === 1 ? "" : "s"}</span>
+          </li>`).join("")}
+      </ol>
+    </section>`;
+}
+
+function renderYearRatings(today = todayInNewYork()) {
+  const bins = Array(10).fill(0);
+  for (const entry of yearEntries(today)) {
+    const index = entry.rating * 2 - 1;
+    if (Number.isInteger(index) && index >= 0 && index < bins.length) bins[index]++;
+  }
+  const count = bins.reduce((sum, n) => sum + n, 0);
+  const peak = Math.max(1, ...bins);
+  const stars = bins.reduce((sum, n, i) => sum + n * (i + 1) / 2, 0);
+  slideRoot.innerHTML = `
+    <section class="rating-chart">
+      <h2 class="eyebrow">RATINGS · ${today.slice(0, 4)}</h2>
+      <div>${count ? count + (count === 1 ? " rating" : " ratings") + " · " +
+        (stars / count).toFixed(2) + " ★ average" : "No ratings yet this year"}</div>
+      <div class="rating-bins">
+        ${bins.map((n, i) => `
+          <div class="rating-bin">
+            <strong>${n}</strong>
+            <div class="rating-bar" style="height:${n / peak * 100}%"></div>
+            <span>${(i + 1) / 2} ★</span>
+          </div>`).join("")}
+      </div>
+    </section>`;
+}
+
 function renderWatchTime(today = todayInNewYork()) {
   const entries = yearEntries(today);
   const known = entries.filter(entry => entry.runtime > 0);
@@ -834,9 +944,8 @@ function renderRecent() {
 }
 
 function renderYearRecap(year) {
-  const lists = data && data.yearLists
-    ? data.yearLists
-    : {};
+  const lists = recapLists();
+  const ranked = (data.lists || []).some(list => list.name === year);
 
   const movies = (lists[year] || []).slice(0, 8);
 
@@ -856,7 +965,7 @@ function renderYearRecap(year) {
         </h1>
 
         <div class="year-subtitle">
-          BY WATCH DATE
+          ${ranked ? "IN LIST ORDER" : "BY WATCH DATE"}
         </div>
       </div>
 
@@ -1008,9 +1117,32 @@ function closeSettings() {
   }
 }
 
+function renderListSettings(keepEdits = false) {
+  const container = $("listModes");
+  const edits = new Map();
+  if (keepEdits) {
+    container.querySelectorAll("input").forEach(input => edits.set(input.dataset.mode, input.checked));
+  }
+  container.textContent = "";
+  for (const list of data?.lists || []) {
+    const label = document.createElement("label");
+    label.className = "toggle-row";
+    const title = document.createElement("span");
+    title.textContent = list.name;
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.dataset.mode = listMode(list);
+    input.checked = edits.get(input.dataset.mode) ?? listEnabled(list);
+    label.append(title, input);
+    container.append(label);
+  }
+}
+
 function populateSettingsUI() {
+  renderListSettings();
   document.querySelectorAll("[data-mode]")
     .forEach(function (checkbox) {
+      if (checkbox.dataset.mode.startsWith("list:")) return;
       checkbox.checked = Boolean(
         settings.modes[checkbox.dataset.mode]
       );

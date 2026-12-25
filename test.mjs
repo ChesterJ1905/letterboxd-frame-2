@@ -58,9 +58,9 @@ assert.equal(repeated.diary.length, payload.diary.length + 2);
 assert.equal(repeated.movies.find(m => m.title === "Same day rewatch").watchCount, 2);
 assert.equal(payload.favorites.length, 4);
 assert.ok(Object.keys(payload.yearLists).length);
-for (const list of payload.lists) {
-  assert.equal(list.items.length, snapshot.lists[list.name].items.length);
-  assert.ok(read("index.html").includes('data-mode="' + list.name + '"'));
+assert.ok(read("index.html").includes('id="listModes"'));
+for (const list of Object.values(snapshot.lists)) {
+  assert.equal(payload.lists.find(l => l.id === list.url).items.length, list.items.length);
 }
 const live = await request(`<item><letterboxd:filmTitle>Test film</letterboxd:filmTitle>
 <letterboxd:filmYear>2026</letterboxd:filmYear>
@@ -88,7 +88,27 @@ vm.runInContext(read("script.js").split("// Start the frame.")[0] + `
   renderWatchTime("2026-07-19");
   assert.ok(slideRoot.innerHTML.includes("3<small>h</small> 10<small>m"));
   assert.ok(slideRoot.innerHTML.includes("Missing runtimes for 1"));
+  data.diary.forEach((entry, i) => entry.rating = [1, 0.5, null, 5, 2][i]);
+  renderYearRatings("2026-07-19");
+  assert.ok(slideRoot.innerHTML.includes("2 ratings · 2.75 ★ average"));
+  assert.equal(slideRoot.innerHTML.split('class="rating-bar"').length - 1, 10);
+  assert.equal(slideRoot.innerHTML.split("height:100%").length - 1, 2);
+  renderYearRatings("2024-12-31");
+  assert.ok(slideRoot.innerHTML.includes("No ratings yet"));
+  const rankings = rankedYears("2026-07-19");
+  assert.equal(rankings.length, 2);
+  assert.equal(rankings[0].year, "2026");
+  assert.equal(rankings[0].count, 2);
+  assert.equal(rankings[0].average, 2.75);
+  assert.equal(rankings[1].average, 1);
   const film = { title: "New watch", year: 2026, watchedDate: "2026-07-19" };
+  data = { movies: [film, { ...film, rating: 4, title: "A" },
+    { ...film, year: 1999, rating: 1, watchCount: 5, title: "B" },
+    { ...film, year: 1999, rating: 3, title: "C" }] };
+  const best = rankedYears("2026-07-19", true);
+  assert.equal(best[0].year, "2026");
+  assert.equal(best[0].count, 1);
+  assert.equal(best[1].average, 2);
   data = { movies: [film, { ...film, title: "Older", watchCount: 3 },
     { ...film, title: "Leader", watchCount: 5 }] };
   renderMostRewatched();
@@ -98,19 +118,46 @@ vm.runInContext(read("script.js").split("// Start the frame.")[0] + `
   data = { movies: [film] };
   film.topReview = { author: "critic", text: "A & B" };
   buildSlideQueue();
+  assert.ok(!slideQueue.includes("recentWatchedPlus"));
+  assert.ok(!slideQueue.includes("yearToDate"));
+  assert.ok(slideQueue.includes("watchTime"));
+  assert.ok(slideQueue.includes("yearRatings"));
+  assert.ok(slideQueue.includes("yearLeaderboard"));
+  assert.ok(slideQueue.includes("bestReleaseYears"));
+  assert.ok(!slideQueue.includes("worstReleaseYears"));
+  const defaults = settings;
+  let stored = JSON.stringify({ modes: { recentWatchedPlus: true, yearToDate: true, random: false } });
+  globalThis.localStorage = {
+    getItem() { return stored; },
+    setItem(key, value) { stored = value; }
+  };
+  settings = loadSettings();
+  assert.equal(settings.modes.recentWatchedPlus, false);
+  assert.equal(settings.modes.yearToDate, false);
+  assert.equal(settings.modes.random, false);
+  settings.modes.recentWatchedPlus = true;
+  saveSettings();
+  settings = loadSettings();
+  buildSlideQueue();
   assert.ok(slideQueue.includes("recentWatchedPlus"));
   showSlide(slideQueue.indexOf("recentWatchedPlus"));
   assert.ok(slideRoot.innerHTML.includes("RECENTLY WATCHED +"));
   assert.ok(slideRoot.innerHTML.includes("New watch"));
   assert.ok(slideRoot.innerHTML.includes("@critic"));
   assert.ok(slideRoot.innerHTML.includes("A &amp; B"));
+  settings = defaults;
+  stored = JSON.stringify({ modeDefaultsVersion: 1, modes: { mostRewatched: true } });
+  assert.equal(loadSettings().modes.mostRewatched, false);
   const savedModes = settings.modes;
-  settings.modes = { yearAgoToday: true };
+  settings.modes = { facts: true, yearAgoToday: false };
   const today = todayInNewYork();
   const lastYear = (Number(today.slice(0, 4)) - 1) + today.slice(4);
   data = { diary: [film, { ...film, title: "Second film" }].map(movie =>
     ({ ...movie, watchedDate: lastYear })) };
   data.diary.push({ ...film, watchedDate: today });
+  buildSlideQueue();
+  assert.equal(slideQueue.slice().sort().join(","), "factsActivity,factsOverview");
+  settings.modes = { yearAgoToday: true };
   buildSlideQueue();
   assert.equal(slideQueue.length, 2);
   showSlide(slideQueue.findIndex(item => item.movie.title === "Second film"));
@@ -123,13 +170,16 @@ vm.runInContext(read("script.js").split("// Start the frame.")[0] + `
   data = payload;
   settings.modes.favorites = true;
   buildSlideQueue();
+  assert.ok(!slideQueue.includes("mostRewatched"));
   slideQueue.forEach((mode, index) => {
     slideRoot.innerHTML = "";
     showSlide(index);
     assert.ok(slideRoot.innerHTML.includes("<section"), String(mode));
   });
   for (const list of data.lists) {
-    for (const key in settings.modes) settings.modes[key] = key === list.name;
+    if (!list.items.length) continue;
+    for (const key in settings.modes) settings.modes[key] = false;
+    for (const other of data.lists) settings.modes[listMode(other)] = other === list;
     listSequenceIndex = 0;
     buildSlideQueue();
     assert.equal(slideQueue.length, 1);
@@ -182,3 +232,63 @@ assert.deepEqual((await request(null, mock)).lists[1].items, []);
 if (previousKey === undefined) delete process.env.TMDB_API_KEY;
 else process.env.TMDB_API_KEY = previousKey;
 console.log("List edits, unwatched posters, empty lists and cached fallback passed.");
+
+const profile = "https://letterboxd.com/thegoodolddais/";
+const yearURL = profile + "list/2027/";
+const yearPage = '<meta property="og:title" content="2027">' +
+  '<div data-list-identifier=\'{&#034;lid&#034;:&#034;abc2027&#034;}\'></div>' +
+  page([original.items[2], original.items[0]]);
+const publicPages = new Map([
+  [profile + "lists/", '<a href="/thegoodolddais/list/2027/">2027</a><a rel="next" href="/thegoodolddais/lists/page/2/">Next</a>'],
+  [profile + "lists/page/2/", '<a href="/thegoodolddais/list/new/">New</a>'],
+  [yearURL, yearPage],
+  [profile + "list/new/", '<meta property="og:title" content="New &amp; Good">' + page([])]
+]);
+const simulate = async url => ({
+  ok: publicPages.has(url), url, status: url === original.url ? 404 : 503,
+  text: async () => publicPages.get(url)
+});
+const discovered = await request(null, simulate);
+assert.ok(discovered.listDirectoryComplete);
+assert.ok(discovered.removedLists.includes(original.url));
+assert.deepEqual(discovered.lists.map(l => l.name), ["2027", "New & Good"]);
+assert.equal(discovered.lists[0].id, "https://boxd.it/abc2027");
+assert.deepEqual(discovered.lists[0].items.map(i => i.link), [original.items[2].url, original.items[0].url]);
+context.discovered = discovered;
+vm.runInContext('data = discovered; settings = cloneSettings(DEFAULT_SETTINGS); buildSlideQueue()', context);
+const controls = {
+  labels: [],
+  append(label) { this.labels.push(label); },
+  set textContent(value) { this.labels = []; },
+  querySelectorAll() { return this.labels.map(label => label.children[1]); }
+};
+context.document.getElementById = id => id === "listModes" ? controls : element;
+const createElement = context.document.createElement;
+context.document.createElement = tag => tag === "textarea" ? createElement() :
+  { dataset: {}, append(...children) { this.children = children; } };
+vm.runInContext("renderListSettings()", context);
+assert.equal(controls.labels.length, 2);
+assert.equal(controls.labels[1].children[0].textContent, "New & Good");
+const toggle = controls.labels[0].children[1];
+assert.equal(toggle.checked, true);
+assert.equal(toggle.dataset.mode, "list:https://boxd.it/abc2027");
+toggle.checked = false;
+vm.runInContext("renderListSettings(true)", context);
+assert.equal(controls.labels[0].children[1].checked, false);
+assert.equal(vm.runInContext('slideQueue.includes(data.lists[0])', context), true);
+assert.equal(vm.runInContext('recapLists()["2027"]', context), discovered.lists[0].items);
+vm.runInContext('renderYearRecap("2027"); settings.modes[listMode(data.lists[0])] = false', context);
+assert.ok(element.innerHTML.includes("IN LIST ORDER"));
+publicPages.delete(profile + "lists/");
+publicPages.set(profile + "rss/", '<item><title>2027</title><link>' + yearURL + '</link></item>');
+publicPages.set(yearURL, yearPage.replace('content="2027"', 'content="Renamed"'));
+const fromFeed = await request(null, simulate);
+assert.equal(fromFeed.listDirectoryComplete, false);
+assert.ok(fromFeed.lists.some(list => list.name === "Renamed"));
+context.fromFeed = fromFeed;
+assert.equal(vm.runInContext('listEnabled(fromFeed.lists.find(l => l.name === "Renamed"))', context), false);
+publicPages.clear();
+context.outage = await request(null, simulate);
+vm.runInContext('preserveListCache(outage, fromFeed)', context);
+assert.ok(context.outage.lists.some(list => list.name === "Renamed"));
+console.log("Directory pagination, RSS discovery, renames, removal, year order and outages passed.");
