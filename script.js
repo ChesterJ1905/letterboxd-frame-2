@@ -13,10 +13,6 @@ const DEFAULT_SETTINGS = {
     favorites: false,
     yearRecap: true,
     yearAgoToday: true,
-    "Fucking Theatre Kids": true,
-    "Movies with Surprise Scissoring": true,
-    "No Guts November": true,
-    "Nun Movies": true,
     worst: true
   },
   backgroundColor1: "#0b1117",
@@ -148,9 +144,17 @@ function loadCachedData() {
 
 function preserveListCache(incoming, previous) {
   if (!previous || !previous.lists) return;
+  if (!incoming.listDirectoryComplete) {
+    for (const old of previous.lists) {
+      if (!old.id || incoming.removedLists?.includes(old.id)) continue;
+      if (!incoming.lists.some(list => list.id === old.id || (old.pageURL && list.pageURL === old.pageURL))) {
+        incoming.lists.push(old);
+      }
+    }
+  }
   incoming.lists = incoming.lists.map(function (list) {
     const cached = previous.lists.find(function (old) {
-      return old.name === list.name;
+      return old.id && list.id ? old.id === list.id : old.name === list.name;
     });
     if (!cached) return list;
     if (!list.live && cached.live) return cached;
@@ -201,6 +205,7 @@ async function loadData() {
 
     preserveListCache(incoming, data);
     data = incoming;
+    if (!settingsPanel.classList.contains("hidden")) renderListSettings(true);
     lastUpdatedAt = new Date();
 
     saveCachedData();
@@ -297,10 +302,16 @@ function getRecentReviews() {
     .slice(0, 5);
 }
 
+function recapLists() {
+  const lists = { ...data?.yearLists };
+  for (const list of data?.lists || []) {
+    if (/^\d{4}$/.test(list.name)) lists[list.name] = list.items;
+  }
+  return lists;
+}
+
 function getAvailableYears() {
-  const lists = data && data.yearLists
-    ? data.yearLists
-    : {};
+  const lists = recapLists();
 
   return Object.keys(lists).filter(function (year) {
     return Array.isArray(lists[year]) &&
@@ -308,12 +319,23 @@ function getAvailableYears() {
   });
 }
 
+function listMode(list) {
+  return "list:" + (list.id || list.name);
+}
+
+function listEnabled(list) {
+  const saved = settings.modes[listMode(list)];
+  if (saved !== undefined) return saved;
+  // Retain name-based preferences from older installations.
+  if (!(list.name in DEFAULT_SETTINGS.modes) && typeof settings.modes[list.name] === "boolean") {
+    return settings.modes[list.name];
+  }
+  return true;
+}
+
 function enabledModes() {
-  return Object.keys(DEFAULT_SETTINGS.modes).filter(
-    function (name) {
-      return settings.modes[name];
-    }
-  );
+  return Object.keys(DEFAULT_SETTINGS.modes).filter(name => settings.modes[name])
+    .concat((data?.lists || []).filter(listEnabled).map(listMode));
 }
 
 function getList(name) {
@@ -394,7 +416,7 @@ function buildSlideQueue() {
   }
 
   (data.lists || []).forEach(function (list) {
-    if (settings.modes[list.name] && list.items.length) {
+    if (listEnabled(list) && list.items.length) {
       slideQueue.push(list);
     }
   });
@@ -834,9 +856,8 @@ function renderRecent() {
 }
 
 function renderYearRecap(year) {
-  const lists = data && data.yearLists
-    ? data.yearLists
-    : {};
+  const lists = recapLists();
+  const ranked = (data.lists || []).some(list => list.name === year);
 
   const movies = (lists[year] || []).slice(0, 8);
 
@@ -856,7 +877,7 @@ function renderYearRecap(year) {
         </h1>
 
         <div class="year-subtitle">
-          BY WATCH DATE
+          ${ranked ? "IN LIST ORDER" : "BY WATCH DATE"}
         </div>
       </div>
 
@@ -1008,9 +1029,32 @@ function closeSettings() {
   }
 }
 
+function renderListSettings(keepEdits = false) {
+  const container = $("listModes");
+  const edits = new Map();
+  if (keepEdits) {
+    container.querySelectorAll("input").forEach(input => edits.set(input.dataset.mode, input.checked));
+  }
+  container.textContent = "";
+  for (const list of data?.lists || []) {
+    const label = document.createElement("label");
+    label.className = "toggle-row";
+    const title = document.createElement("span");
+    title.textContent = list.name;
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.dataset.mode = listMode(list);
+    input.checked = edits.get(input.dataset.mode) ?? listEnabled(list);
+    label.append(title, input);
+    container.append(label);
+  }
+}
+
 function populateSettingsUI() {
+  renderListSettings();
   document.querySelectorAll("[data-mode]")
     .forEach(function (checkbox) {
+      if (checkbox.dataset.mode.startsWith("list:")) return;
       checkbox.checked = Boolean(
         settings.modes[checkbox.dataset.mode]
       );
