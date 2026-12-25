@@ -1576,6 +1576,9 @@ export default async function handler(
 
       movies,
 
+      // Local imports replay only activity published after the ZIP timestamp.
+      feedMovies: rssMovies.map(item => ({ ...item, id: item.guid || item.link })),
+
       diary:
         combinedDiary,
 

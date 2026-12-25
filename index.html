@@ -10,7 +10,7 @@
 
   <title>thegoodolddais | Movie Frame</title>
 
-  <link rel="stylesheet" href="style.css?v=113">
+  <link rel="stylesheet" href="style.css?v=115">
 </head>
 
 <body>
@@ -109,7 +109,7 @@
         </label>
 
         <label class="toggle-row">
-          <span>Facts</span>
+          <span>Stats</span>
 
           <input
             type="checkbox"
@@ -145,7 +145,7 @@
         </label>
 
         <label class="toggle-row">
-          <span>Watched a Year Ago</span>
+          <span>A Year Ago</span>
           <input type="checkbox" data-mode="yearAgoToday">
         </label>
 
@@ -308,6 +308,16 @@
       </section>
 
 
+      <section class="settings-section import-section">
+        <h3>Import Letterboxd History</h3>
+        <p id="importHelp">Upload here to resync</p>
+        <label class="import-picker">
+          Import ZIP
+          <input id="letterboxdZip" type="file" accept=".zip,application/zip,application/x-zip-compressed" aria-describedby="importHelp">
+        </label>
+        <p id="importStatus" role="status" aria-live="polite"></p>
+      </section>
+
       <div class="settings-footer">
 
         <div class="creator-credit">
@@ -325,7 +335,10 @@
   </div>
 
 
-  <script src="script.js?v=114"></script>
+  <script src="vendor/fflate.min.js"></script>
+  <script src="vendor/papaparse.min.js"></script>
+  <script src="frame-import.js?v=115"></script>
+  <script src="script.js?v=115"></script>
 
 </body>
 </html>

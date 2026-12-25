@@ -75,6 +75,7 @@ const context = vm.createContext({
   window: element, payload, assert, clearTimeout() {}, setTimeout() {},
   console: { error(...args) { throw Error(args.join(" ")); } }
 });
+vm.runInContext(read("frame-import.js"), context);
 vm.runInContext(read("script.js").split("// Start the frame.")[0] + `
   data = payload;
   data = { diary: ["2025-12-31", "2026-01-01", "2026-07-19", "2026-07-19", "2026-07-20"]
@@ -247,3 +248,48 @@ context.outage = await request(null, simulate);
 vm.runInContext('preserveListCache(outage, fromFeed)', context);
 assert.ok(context.outage.lists.some(list => list.name === "Renamed"));
 console.log("Directory pagination, RSS discovery, renames, removal, year order and outages passed.");
+
+import { createRequire } from "node:module";
+import filmInfo from "./api/film-info.js";
+const require = createRequire(import.meta.url);
+const fflate = require("./vendor/fflate.min.js");
+const storage = new Map();
+Object.assign(context, { fflate, Papa:require("./vendor/papaparse.min.js"), TextDecoder,
+  localStorage:{getItem:key => storage.get(key), setItem:(key,value) => storage.set(key,value)} });
+const importer = vm.runInContext("FrameImport", context);
+const header = "Name,Year,Letterboxd URI";
+const film = '"Film, One",2024,https://boxd.it/a';
+function zipFor(username) {
+  const csv = {
+    "profile.csv":"Username,Favorite Films\n" + username + ",https://boxd.it/a",
+    "watched.csv":header + "\n" + film,
+    "ratings.csv":header + ",Rating\n" + film + ",4.5",
+    "watchlist.csv":header,
+    "diary.csv":header + ",Date,Watched Date\n" + film + ",2025-12-01,2025-12-01",
+    "reviews.csv":header + ",Date,Watched Date,Review\n" + film + ',2025-12-01,2025-12-01,"Great, fun"',
+    "lists/2027.csv":"Letterboxd list export\nName,URL\n2027,list1\nPosition,Name,Year,URL\n1," + film
+  };
+  return fflate.zipSync(Object.fromEntries(Object.entries(csv).map(([k,v]) => [k,fflate.strToU8(v)])));
+}
+const filename = "letterboxd-thegoodolddais-2026-12-01-12-00-utc.zip";
+const imported = importer.readExport(zipFor("thegoodolddais"), filename);
+importer.save(imported);
+assert.throws(() => importer.readExport(zipFor("another"), filename), /thegoodolddais/);
+assert.throws(() => importer.readExport(new Uint8Array(), filename), /ZIP/);
+const entry = {title:"Film, One",year:2024,watchedDate:"2026-12-01",pubDate:"2026-12-01T13:00:00Z"};
+const source = {movies:[{...entry,runtime:100}], lists:[{id:"list1",live:true,name:"Renamed",items:[]}],
+  feedMovies:[{...entry,id:"old",pubDate:imported.exportedAt},{...entry,id:"a"},{...entry,id:"b"}]};
+const merged = importer.merge(importer.saved(), source, null, "2026-12-01");
+const refreshed = importer.merge(imported, source, merged, "2026-12-01");
+assert.equal(refreshed.diary.length, 3);
+assert.equal(refreshed.yearAgoToday.length, 1);
+assert.equal(refreshed.facts.thisYear, 2);
+assert.equal(refreshed.movies[0].watchCount, 3);
+assert.equal(refreshed.favorites[0].review, "Great, fun");
+assert.equal(refreshed.diary[0].runtime, 100);
+assert.equal(refreshed.lists[0].name, "Renamed");
+assert.equal(refreshed.lists[0].items.length, 0);
+for (const [method,body,expected] of [["GET",[],405],["POST",["https://example.com"],400]]) {
+  await filmInfo({method,body},{status(n){assert.equal(n,expected);return this},end(){}});
+}
+console.log("ZIP import, account checks, storage, rewatches and live refresh passed.");

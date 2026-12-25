@@ -23,3 +23,9 @@ Four 2026 diary titles lacked Letterboxd runtimes. Their saved minutes assume a 
 Push the workflow and project files to main, the default branch. Enable Actions, allow the workflow to write repository contents and ensure branch rules allow the bot to push. Run Save Letterboxd activity manually from Actions to verify setup. Connect Vercel production to main so archive commits deploy. Pull before making local changes. No additional database credentials are required.
 
 The API combines the export with newer archived and live events. A newer export supersedes earlier archived entries. Distinct Letterboxd IDs preserve rewatches. Missing feed entries stay archived, including entries later deleted on Letterboxd. A fresh export can reconcile corrections and gaps. Check Actions periodically for failures or disabled schedules. If more activity rolls off the feed between successful syncs, the missing entries require a new export.
+
+## Resync from Letterboxd
+
+At the bottom of Settings, choose **Import ZIP** and select the original Letterboxd export for thegoodolddais. The frame saves the imported history in this browser and continues checking for newer activity and list changes. Repeat on each device or after clearing browser storage.
+
+The ZIP stays on the device. The frame sends public film IDs to fetch missing artwork and runtimes.

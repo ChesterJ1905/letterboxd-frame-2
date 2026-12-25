@@ -195,7 +195,7 @@ async function loadData() {
       throw new Error("Server returned " + response.status);
     }
 
-    const incoming = await response.json();
+    let incoming = await response.json();
 
     if (!incoming || typeof incoming !== "object") {
       throw new Error("Invalid movie data");
@@ -204,11 +204,15 @@ async function loadData() {
     const firstLoad = !data;
 
     preserveListCache(incoming, data);
+    if (localExport && Date.parse(localExport.exportedAt) >= Date.parse(incoming.exportedAt)) {
+      incoming = FrameImport.merge(localExport, incoming, data, todayInNewYork());
+    }
     data = incoming;
     if (!settingsPanel.classList.contains("hidden")) renderListSettings(true);
     lastUpdatedAt = new Date();
 
     saveCachedData();
+    enrichImportedMovies(incoming);
     updateLastUpdated();
 
     if (firstLoad || !slideQueue.length) {
@@ -1272,6 +1276,59 @@ window.addEventListener("offline", function () {
   }
 });
 
+const importInput = $("letterboxdZip");
+const importStatus = $("importStatus");
+let localExport = FrameImport.saved();
+
+function importSummary() {
+  if (!localExport) return;
+  const date = localExport.exportedAt.slice(0, 10);
+  importStatus.textContent = "Imported " + date + " export · " + localExport.diary.length +
+    " diary entries · " + localExport.reviews.length + " reviews";
+}
+
+function enrichImportedMovies(current) {
+  if (!current?.imported) return;
+  FrameImport.enrich(current, () => current === data, () => {
+    saveCachedData();
+  });
+}
+
+async function importLetterboxd(file) {
+  if (!file || importInput.disabled) return;
+  importInput.disabled = true;
+  importStatus.textContent = "Reading Letterboxd export…";
+  try {
+    if (file.size > 32 * 1024 * 1024) throw Error("Select a ZIP smaller than 32 MB.");
+    const snapshot = FrameImport.readExport(new Uint8Array(await file.arrayBuffer()), file.name, file.lastModified);
+    if (Date.parse(snapshot.exportedAt) < Date.parse(data?.exportedAt || localExport?.exportedAt)) {
+      throw Error("This ZIP is older than the current history. Choose a newer export.");
+    }
+    const next = FrameImport.merge(snapshot, data || {}, data, todayInNewYork());
+
+    FrameImport.save(snapshot);
+    localExport = snapshot;
+    data = next;
+    renderListSettings(true);
+    lastUpdatedAt = new Date();
+    listSequenceIndex = 0;
+    saveCachedData();
+    updateLastUpdated();
+    buildSlideQueue();
+    showSlide(0);
+    importSummary();
+    enrichImportedMovies(next);
+  } catch (error) {
+    importStatus.textContent = error.message || "Could not read the ZIP. Try a fresh Letterboxd export.";
+  } finally {
+    importInput.value = "";
+    importInput.disabled = false;
+  }
+}
+
+importInput.addEventListener("change", () => importLetterboxd(importInput.files[0]));
+importSummary();
+
 // Start the frame.
 
 applyVisualSettings();
@@ -1279,7 +1336,11 @@ populateSettingsUI();
 
 renderEmpty("Loading movies...");
 
-loadCachedData();
+if (!loadCachedData() && localExport) {
+  data = FrameImport.merge(localExport, {}, null, todayInNewYork());
+  buildSlideQueue();
+  showSlide(0);
+}
 loadData();
 
 setInterval(loadData, 5 * 60 * 1000);
